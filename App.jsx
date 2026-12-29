@@ -37,6 +37,8 @@ const STR = {
     planner: "Week plan", what: "What", day: "Day", time: "Time", weekly: "Every week", addPlan: "Add to plan", update: "Update", cancel: "Cancel", edit: "Edit", thisWeek: "This week", prev: "Previous week", next: "Next week", planHint: "Tap a plan to mark it done. Drag it to another day, or use the pencil.", added: "Added to calendar:", calHint: "Lines with a day or time (dentist tue 4pm, gym every mon wed 7am) go to the calendar.", todayPlan: "Today's plan", noPlan: "Nothing scheduled today.",
     back: "All maps", balance: "Life balance", areas: ["Health", "Study", "Career", "Money", "People", "Rest"], lowest: "Lowest right now:", heat: "2027, day by day", heatHint: "Each square is one day. It fills from 1 January as you use the dashboard.",
     toCal: "Add to calendar app", calNone: "No upcoming plans to export.", calSaved: "Calendar file saved. Open it to add the plans.", calFail: "This view cannot save files. Open the page in a browser and try again.", calNote: "Exports upcoming and weekly plans as an .ics file. It is a one-time copy: later changes do not sync.",
+    review: "Weekly summary", lastWeek: "Last week", avgScore: "Average score", bestDay: "Best day", skipped: "Most skipped habit", missed: "missed {n} of {d} days", noneSkipped: "None, all kept", daysUsed: "days logged",
+    question: "What should change next week?", answerPh: "One sentence is enough", saved: "Saved to Notes.", keptNote: "You edited this week's note, so it was left as it is.", noWeek: "Nothing logged in this week yet.", weekNote: "Week of", reviewReady: "Your weekly summary is ready",
     since: "Days since", sincePh: "Something you are quitting", restart: "Restart", best: "best", noSince: "Add a habit you want to leave behind to start counting.",
   },
   tr: {
@@ -65,6 +67,8 @@ const STR = {
     planner: "Haftalık plan", what: "Ne", day: "Gün", time: "Saat", weekly: "Her hafta", addPlan: "Plana ekle", update: "Güncelle", cancel: "Vazgeç", edit: "Düzenle", thisWeek: "Bu hafta", prev: "Önceki hafta", next: "Sonraki hafta", planHint: "Bitti işaretlemek için plana dokun. Başka güne sürükle ya da kalemi kullan.", added: "Takvime eklendi:", calHint: "Gün ya da saat içeren satırlar (dişçi salı 16:00, spor her pzt çar 7:00) takvime gider.", todayPlan: "Bugünün planı", noPlan: "Bugün için plan yok.",
     back: "Tüm haritalar", balance: "Yaşam dengesi", areas: ["Sağlık", "Ders", "Kariyer", "Para", "İnsanlar", "Dinlenme"], lowest: "Şu an en düşük:", heat: "Gün gün 2027", heatHint: "Her kare bir gün. Paneli kullandıkça 1 Ocak'tan itibaren dolar.",
     toCal: "Takvime aktar", calNone: "Aktarılacak yaklaşan plan yok.", calSaved: "Takvim dosyası kaydedildi. Planları eklemek için dosyayı aç.", calFail: "Bu görünümde dosya kaydedilemiyor. Sayfayı tarayıcıda açıp tekrar dene.", calNote: "Yaklaşan ve haftalık planları .ics dosyası olarak verir. Tek seferlik kopyadır, sonraki değişiklikler eşitlenmez.",
+    review: "Haftalık özet", lastWeek: "Geçen hafta", avgScore: "Ortalama puan", bestDay: "En iyi gün", skipped: "En çok atlanan alışkanlık", missed: "{d} günün {n} tanesinde atlandı", noneSkipped: "Yok, hepsi tutuldu", daysUsed: "gün kayıtlı",
+    question: "Gelecek hafta ne değişsin?", answerPh: "Tek cümle yeter", saved: "Notlar'a kaydedildi.", keptNote: "Bu haftanın notunu elle değiştirdiğin için ona dokunulmadı.", noWeek: "Bu haftada henüz kayıt yok.", weekNote: "Hafta:", reviewReady: "Haftalık özetin hazır",
     since: "Kaç gün oldu", sincePh: "Bırakmak istediğin şey", restart: "Sıfırla", best: "en iyi", noSince: "Saymaya başlamak için bırakmak istediğin bir alışkanlık ekle.",
   },
 };
@@ -92,7 +96,7 @@ const initial = () => ({
     { id: "h4", en: "Screens off by midnight", tr: "Gece yarısı ekranı kapat", done: {} },
   ],
   timer: { left: 0, total: 0, endAt: null },
-  events: [], balance: [5, 5, 5, 5, 5, 5], quits: [], journal: {}, halfDone: false, goals: [], quarters: ["", "", "", ""], maps: [], notes: [],
+  reflections: {}, events: [], balance: [5, 5, 5, 5, 5, 5], quits: [], journal: {}, halfDone: false, goals: [], quarters: ["", "", "", ""], maps: [], notes: [],
 });
 
 const isObj = (v) => v && typeof v === "object" && !Array.isArray(v);
@@ -778,6 +782,86 @@ function Heatmap() {
   );
 }
 
+/* ---------- weekly summary ---------- */
+const mondayOf = (k) => shift(k, -((fromKey(k).getDay() + 6) % 7));
+
+function weekSummary(s, monday, today) {
+  const keys = Array.from({ length: 7 }, (_, i) => shift(monday, i)).filter((k) => k <= today);
+  const used = keys.filter((k) => scoreOf(s, k) > 0 || Object.values(s.days[k] || {}).some(Boolean));
+  if (!used.length) return null;
+  const scores = used.map((k) => scoreOf(s, k));
+  const best = used[scores.indexOf(Math.max(...scores))];
+  // Today is still in progress, so it does not count as a miss when there are other days.
+  const past = used.filter((k) => k !== today);
+  const base = past.length ? past : used;
+  let skipped = null;
+  for (const h of s.habits) {
+    const n = base.filter((k) => !h.done[k]).length;
+    if (n && (!skipped || n > skipped.n)) skipped = { h, n };
+  }
+  return { avg: Math.round(scores.reduce((a, b) => a + b, 0) / used.length), best, bestScore: Math.max(...scores), skipped, days: used.length, of: base.length };
+}
+
+function summaryLines(s, monday, today, t, locale) {
+  const w = weekSummary(s, monday, today);
+  if (!w) return null;
+  const skipped = w.skipped ? `${w.skipped.h.name || w.skipped.h[s.lang]} (${t.missed.replace("{n}", w.skipped.n).replace("{d}", w.of)})` : s.habits.length ? t.noneSkipped : "—";
+  return [
+    [t.avgScore, `${w.avg}% · ${w.days} ${t.daysUsed}`],
+    [t.bestDay, `${fromKey(w.best).toLocaleDateString(locale, { weekday: "long", day: "numeric", month: "short" })} (${w.bestScore}%)`],
+    [t.skipped, skipped],
+  ];
+}
+
+// Creates or refreshes the week's note. A note the user has edited by hand is never overwritten.
+function saveWeekNote(d, monday, today, t, locale) {
+  const lines = summaryLines(d, monday, today, t, locale);
+  const answer = (d.reflections[monday] || "").trim();
+  if (!lines && !answer) return;
+  const body = [...(lines || []).map(([a, b]) => `${a}: ${b}`), ...(answer ? [`${t.question} ${answer}`] : [])].join("\n");
+  const title = `${t.weekNote} ${fromKey(monday).toLocaleDateString(locale, { day: "numeric", month: "short", year: "numeric" })}`;
+  const id = `week-${monday}`;
+  const note = d.notes.find((n) => n.id === id);
+  if (!note) d.notes.unshift({ id, title, body, auto: body });
+  else if (note.body === note.auto) Object.assign(note, { title, body, auto: body });
+}
+
+function WeeklyReview() {
+  const { s, up, t, today, locale } = useApp();
+  const current = mondayOf(today), previous = shift(current, -7);
+  const [last, setLast] = useState(() => fromKey(today).getDay() !== 0 && !!weekSummary(s, previous, today));
+  const monday = last ? previous : current;
+  const lines = summaryLines(s, monday, today, t, locale);
+  const note = s.notes.find((n) => n.id === `week-${monday}`);
+  const answer = s.reflections[monday] || "";
+  return (
+    <Card icon={Sparkles} title={t.review} right={
+      <div className="flex gap-1" role="group">
+        {[[true, t.lastWeek], [false, t.thisWeek]].map(([v, label]) => (
+          <Btn key={label} aria-pressed={last === v} className={last === v ? "!bg-[#2a4034]" : ""} onClick={() => setLast(v)}>{label}</Btn>
+        ))}
+      </div>}>
+      {!lines ? <p className="text-sm text-[#8aa596]">{t.noWeek}</p> : (
+        <>
+          <dl className="grid gap-3 sm:grid-cols-3">
+            {lines.map(([label, value]) => (
+              <div key={label} className="min-w-0 rounded-xl border border-[#2a4034] p-3">
+                <dt className="text-xs text-[#8aa596]">{label}</dt>
+                <dd className="mt-1 text-sm font-semibold text-[#c5e0cd] break-words">{value}</dd>
+              </div>
+            ))}
+          </dl>
+          <label className="flex flex-col gap-2 text-sm">{t.question}
+            <textarea rows={2} className={`${inputCls} resize-y`} placeholder={t.answerPh} value={answer}
+              onChange={(e) => up((d) => { d.reflections[monday] = e.target.value; saveWeekNote(d, monday, today, t, locale); })} />
+          </label>
+          {note && <p role="status" className="text-xs text-[#8aa596]">{note.body === note.auto ? t.saved : t.keptNote}</p>}
+        </>
+      )}
+    </Card>
+  );
+}
+
 /* ---------- pages ---------- */
 function scoreOf(s, k) {
   const d = s.days[k] || {};
@@ -798,6 +882,9 @@ function Today() {
         <h1 className="text-2xl font-bold">{t.hello}{s.name ? `, ${s.name}` : ""}</h1>
         <p className="flex items-center gap-2 text-sm text-[#8aa596]">{t.score} <span className="font-mono text-2xl text-[#c5e0cd]">{scoreOf(s, today)}%</span></p>
       </div>
+      {fromKey(today).getDay() === 0 && (
+        <a href="#week" className={`mb-4 flex items-center gap-2 rounded-xl border border-[#88b097] p-3 text-sm text-[#c5e0cd] ${focusRing}`}><Sparkles size={15} />{t.reviewReady} →</a>
+      )}
       <div className="grid gap-4 grid-cols-1 md:grid-cols-2 xl:grid-cols-12">
         <BrainDump className="xl:col-span-5" />
         <TopThree className="xl:col-span-4" />
@@ -834,6 +921,7 @@ function Week() {
   return (
     <div className="flex flex-col gap-4">
     <Planner />
+    <WeeklyReview />
     <Card icon={Activity} title={t.weekTitle}>
       <div className="overflow-x-auto">
         <table className="w-full min-w-[36rem] text-sm">
@@ -1045,6 +1133,8 @@ export default function App() {
     if (s.lastDay < today) up((d) => {
       d.top = d.top.map((x) => (x.done ? { text: "", done: false } : x));
       d.tasks = d.tasks.filter((x) => !x.done);
+      // A new week began since the last visit: file the finished week in Notes.
+      if (mondayOf(today) > mondayOf(d.lastDay)) saveWeekNote(d, mondayOf(d.lastDay), today, t, locale);
       d.lastDay = today;
     });
   }, [today, s.lastDay]);
