@@ -4,15 +4,15 @@ import React, { createContext, useContext, useEffect, useRef, useState } from "r
 import {
   Brain, Target, Droplets, Moon, Timer, Repeat, BookOpen, Activity, PenLine, Flag,
   Plus, Minus, Play, Pause, RotateCcw, Check, X, ArrowRight, ListTodo, Trash2,
-  Copy, Upload, Sparkles, Flame, CalendarDays, Pencil, ChevronLeft, ChevronRight, Network, Radar, Grid3x3, Hourglass,
+  Copy, Upload, Sparkles, Flame, CalendarDays, Pencil, ChevronLeft, ChevronRight, Network, Radar, Grid3x3, Hourglass, Wallet, PiggyBank, Users,
 } from "lucide-react";
 
 const STORE_KEY = "steady-dashboard-v1";
-const TABS = ["today", "week", "2027", "maps", "notes", "me"];
+const TABS = ["today", "week", "money", "2027", "maps", "notes", "me"];
 
 const STR = {
   en: {
-    today: "Today", week: "Week", maps: "Maps", notes: "Notes", me: "Me",
+    today: "Today", money: "Budget", week: "Week", maps: "Maps", notes: "Notes", me: "Me",
     dump: "Clear your head", dumpPh: "one thought per line", sort: "Sort it", dumpHint: "Start a line with ! to put it first. Ctrl/⌘ + Enter also sorts.",
     tags: ["study", "code", "home", "call", "idea"],
     top3: "Top 3 priorities", slots: ["The one thing", "Then this", "And this"],
@@ -42,7 +42,7 @@ const STR = {
     since: "Days since", sincePh: "Something you are quitting", restart: "Restart", best: "best", noSince: "Add a habit you want to leave behind to start counting.",
   },
   tr: {
-    today: "Bugün", week: "Hafta", maps: "Haritalar", notes: "Notlar", me: "Ben",
+    today: "Bugün", money: "Bütçe", week: "Hafta", maps: "Haritalar", notes: "Notlar", me: "Ben",
     dump: "Zihnini boşalt", dumpPh: "her satıra bir düşünce", sort: "Sırala", dumpHint: "Satırı ! ile başlatırsan öne geçer. Ctrl/⌘ + Enter da sıralar.",
     tags: ["ders", "kod", "ev", "ara", "fikir"],
     top3: "İlk 3 öncelik", slots: ["Tek önemli iş", "Sonra bu", "Bir de bu"],
@@ -96,7 +96,7 @@ const initial = () => ({
     { id: "h4", en: "Screens off by midnight", tr: "Gece yarısı ekranı kapat", done: {} },
   ],
   timer: { left: 0, total: 0, endAt: null },
-  reflections: {}, events: [], balance: [5, 5, 5, 5, 5, 5], quits: [], journal: {}, halfDone: false, goals: [], quarters: ["", "", "", ""], maps: [], notes: [],
+  money: { months: {}, cats: [], limits: {}, fixed: [], debts: [], goals: [] }, reflections: {}, events: [], balance: [5, 5, 5, 5, 5, 5], quits: [], journal: {}, halfDone: false, goals: [], quarters: ["", "", "", ""], maps: [], notes: [],
 });
 
 const isObj = (v) => v && typeof v === "object" && !Array.isArray(v);
@@ -112,6 +112,12 @@ function sanitize(raw) {
   if (base.top.length !== 3) base.top = emptyTop();
   if (base.balance.length !== 6) base.balance = initial().balance;
   if (!STR[base.lang]) base.lang = "en";
+  const empty = initial().money;
+  for (const k of Object.keys(empty)) {
+    const v = base.money[k];
+    if (!(Array.isArray(empty[k]) ? Array.isArray(v) : isObj(v))) base.money[k] = empty[k];
+  }
+  for (const m of Object.values(base.money.months)) { if (!Array.isArray(m.income)) m.income = []; if (!Array.isArray(m.items)) m.items = []; }
   return base;
 }
 function load() {
@@ -197,14 +203,14 @@ export function toICS(events, today, stamp = new Date()) {
 }
 
 // Inside claude.ai the viewer saves the file; elsewhere the browser downloads it.
-async function saveFile(filename, data) {
+async function saveFile(filename, data, type = "text/calendar;charset=utf-8") {
   if (window.claude?.use) {
     const downloads = await window.claude.use("downloads");
     if (!downloads) return "fail";
     try { await downloads.save({ filename, data }); return "ok"; }
     catch (e) { return e?.code === "declined" ? "" : "fail"; }
   }
-  const url = URL.createObjectURL(new Blob([data], { type: "text/calendar;charset=utf-8" }));
+  const url = URL.createObjectURL(new Blob([data], { type }));
   const a = Object.assign(document.createElement("a"), { href: url, download: filename });
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
@@ -862,6 +868,463 @@ function WeeklyReview() {
   );
 }
 
+/* ---------- budget ---------- */
+const BSTR = {
+  en: {
+    remaining: "Left", income: "Income", spent: "Spent", perDay: "Can spend per day", gift: "Gift money (not counted)",
+    addIncome: "Add income", incomeName: "Allowance, scholarship, salary…", amount: "Amount", desc: "What did you buy?", date: "Date", category: "Category",
+    pay: "Payment", card: "Card", cash: "Cash", giftPay: "Gift", add: "Add", save: "Update", cancel: "Cancel", quick: "Quick entry: kunefe 80 cash", quickBad: "Write what and how much, for example: kunefe 80",
+    list: "Spending", sort: "Sort", sorts: ["Newest first", "Oldest first", "By category", "Highest first", "Lowest first"], all: "All", search: "Search", empty: "No spending here yet.", undo: "Undo", removed: "Removed",
+    byCat: "Categories", limit: "Limit", over: "over the limit", byPay: "Payment types", daily: "Day by day", vsPrev: "Last month",
+    fixed: "Fixed expenses", fixedHint: "Phone bill, dorm, Spotify… Save once, add to any month with one tap.", addMonth: "Add to month", added: "Added", dayOfMonth: "Day", saveFixed: "Save",
+    debts: "Debts", who: "Who", iOwe: "I owe", owesMe: "Owes me", settle: "Settled", goals: "Savings goals", goalName: "Saving for", target: "Target", deposit: "Add money",
+    newMonth: "New month", newCat: "New category", tools: "Import and export", importHint: "Copy the rows from your sheet (Date, Category, What, Amount, Payment) and paste here, or pick a CSV file. Rows already added are skipped.",
+    importBtn: "Import rows", file: "Pick CSV file", imported: "{n} rows added, {s} skipped. Check the month total against your sheet.", exportBtn: "Export month (CSV)", exported: "File saved.", exportFail: "This view cannot save files.",
+    budget: "Budget", today: "Spent today", open: "Open budget", quickAdd: "Add spending",
+  },
+  tr: {
+    remaining: "Kalan", income: "Gelir", spent: "Harcanan", perDay: "Günlük harcayabileceğin", gift: "Jest para (toplama girmez)",
+    addIncome: "Gelir ekle", incomeName: "Harçlık, burs, maaş…", amount: "Tutar", desc: "Ne aldın?", date: "Tarih", category: "Kategori",
+    pay: "Ödeme", card: "Kart", cash: "Nakit", giftPay: "Jest", add: "Ekle", save: "Güncelle", cancel: "Vazgeç", quick: "Hızlı giriş: künefe 80 nakit", quickBad: "Ne aldığını ve tutarı yaz, örneğin: künefe 80",
+    list: "Harcamalar", sort: "Sırala", sorts: ["Yeniden eskiye", "Eskiden yeniye", "Kategoriye göre", "Tutar: çoktan aza", "Tutar: azdan çoğa"], all: "Hepsi", search: "Ara", empty: "Bu ayda henüz harcama yok.", undo: "Geri al", removed: "Silindi",
+    byCat: "Kategoriler", limit: "Limit", over: "limit aşıldı", byPay: "Ödeme türleri", daily: "Gün gün", vsPrev: "Geçen ay",
+    fixed: "Sabit giderler", fixedHint: "Telefon, yurt, Spotify… Bir kez kaydet, istediğin aya tek dokunuşla ekle.", addMonth: "Aya ekle", added: "Eklendi", dayOfMonth: "Gün", saveFixed: "Kaydet",
+    debts: "Borç / alacak", who: "Kim", iOwe: "Borcum", owesMe: "Alacağım", settle: "Ödendi", goals: "Birikim hedefleri", goalName: "Ne için", target: "Hedef", deposit: "Para ekle",
+    newMonth: "Yeni ay", newCat: "Yeni kategori", tools: "İçe ve dışa aktar", importHint: "Tablondaki satırları (Tarih, Kategori, Ne aldın, Tutar, Ödeme) kopyalayıp buraya yapıştır ya da CSV dosyası seç. Daha önce eklenen satırlar atlanır.",
+    importBtn: "Satırları aktar", file: "CSV dosyası seç", imported: "{n} satır eklendi, {s} atlandı. Ayın toplamını tablonla karşılaştır.", exportBtn: "Ayı dışa aktar (CSV)", exported: "Dosya kaydedildi.", exportFail: "Bu görünümde dosya kaydedilemiyor.",
+    budget: "Bütçe", today: "Bugün harcanan", open: "Bütçeyi aç", quickAdd: "Harcama ekle",
+  },
+};
+const CATS = [
+  { id: "need", en: "Shopping (need)", tr: "Alışveriş (İhtiyaç)", color: "#c9b458" },
+  { id: "want", en: "Shopping (fun)", tr: "Alışveriş (Keyfi)", color: "#e07a6c" },
+  { id: "food", en: "Food + coffee", tr: "Yemek + Kahve", color: "#6fa8e8" },
+  { id: "school", en: "School + transport", tr: "Kırtasiye - Okul vb.", color: "#e8a15c" },
+  { id: "bill", en: "Bills", tr: "Fatura", color: "#b197e0" },
+  { id: "invest", en: "Investment", tr: "Yatırım", color: "#6fd3c4" },
+];
+const EXTRA_COLORS = ["#e58fc0", "#9ccf6a", "#d9d9d9", "#f2d0a4"];
+const low = (v) => v.toLocaleLowerCase("tr").trim();
+
+export function parseAmount(v) {
+  let x = String(v).replace(/[^\d.,-]/g, "").replace(/[.,]+$/, "");
+  if (x.includes(",") && x.lastIndexOf(",") > x.lastIndexOf(".")) x = x.replace(/\./g, "").replace(",", ".");
+  else if (/^\d{1,3}(\.\d{3})+$/.test(x)) x = x.replace(/\./g, "");
+  else x = x.replace(/,/g, "");
+  const n = Math.round(parseFloat(x) * 100) / 100;
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+const total = (list) => Math.round(list.reduce((a, x) => a + x.amount, 0) * 100) / 100;
+const paid = (list) => list.filter((x) => x.pay !== "gift");
+const monthShift = (m, n) => keyOf(new Date(+m.slice(0, 4), +m.slice(5) - 1 + n, 1, 12)).slice(0, 7);
+const monthName = (m, locale) => fromKey(`${m}-01`).toLocaleDateString(locale, { month: "long", year: "numeric" });
+const daysIn = (m) => new Date(+m.slice(0, 4), +m.slice(5), 0).getDate();
+const getMonth = (money, m) => money.months[m] || { income: [], items: [] };
+const ensureMonth = (d, m) => (d.money.months[m] ||= { income: [], items: [] });
+const allCats = (money) => [...CATS, ...money.cats];
+
+// Splits text copied from a spreadsheet, or a CSV file, into rows of cells.
+export function parseTable(text) {
+  // Judge the separator by a data row: the sheet may start with a title line.
+  const first = text.split("\n").find((l) => /\d{1,2}[./]\d{1,2}[./]\d{4}/.test(l)) || "";
+  const sep = first.includes("\t") ? "\t" : first.split(";").length > first.split(",").length ? ";" : ",";
+  const rows = []; let row = [], cell = "", quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (quoted) { if (c === '"') { if (text[i + 1] === '"') { cell += '"'; i++; } else quoted = false; } else cell += c; }
+    else if (c === '"' && !cell) quoted = true;
+    else if (c === sep) { row.push(cell); cell = ""; }
+    else if (c === "\n") { row.push(cell); rows.push(row); row = []; cell = ""; }
+    else if (c !== "\r") cell += c;
+  }
+  row.push(cell); rows.push(row);
+  return rows;
+}
+
+// Rows without a dd.mm.yyyy date (titles, headers, totals) are ignored; columns to the right are not read.
+export function readRows(rows) {
+  const out = [];
+  for (const r of rows) {
+    const at = r.findIndex((c) => /^\s*\d{1,2}[./]\d{1,2}[./]\d{4}\s*$/.test(c));
+    if (at < 0) continue;
+    const [day, mon, year] = r[at].trim().split(/[./]/).map(Number);
+    if (mon < 1 || mon > 12 || day < 1 || day > 31) continue;
+    const [cat = "", desc = "", amt = "", pay = ""] = r.slice(at + 1).map((c) => c.trim());
+    let amount = parseAmount(amt), method = low(pay).startsWith("nakit") || low(pay) === "cash" ? "cash" : "card";
+    // "[13]" in the description with an empty amount marks a purchase paid with gift money.
+    const bracket = desc.match(/\[(\d+(?:[.,]\d+)?)\]/);
+    if (!amount && bracket) { amount = parseAmount(bracket[1]); method = "gift"; }
+    if (amount) out.push({ date: `${year}-${pad(mon)}-${pad(day)}`, cat, desc: desc.replace(/\[\d+(?:[.,]\d+)?\]/, "").trim(), amount, pay: method });
+  }
+  return out;
+}
+
+function importInto(d, rows) {
+  let n = 0, skipped = 0;
+  const seen = {};
+  const sig = (x) => [x.date, low(x.desc), x.amount, x.pay].join("|");
+  Object.values(d.money.months).forEach((m) => m.items.forEach((x) => { seen[sig(x)] = (seen[sig(x)] || 0) + 1; }));
+  for (const row of rows) {
+    if (seen[sig(row)] > 0) { seen[sig(row)]--; skipped++; continue; }
+    let cat = allCats(d.money).find((c) => low(c.tr) === low(row.cat) || low(c.en) === low(row.cat));
+    if (!cat && row.cat) { cat = { id: uid(), en: row.cat, tr: row.cat, color: EXTRA_COLORS[d.money.cats.length % EXTRA_COLORS.length] }; d.money.cats.push(cat); }
+    ensureMonth(d, row.date.slice(0, 7)).items.push({ ...row, id: uid(), cat: cat?.id || "want" });
+    n++;
+  }
+  return { n, skipped };
+}
+
+// "kunefe 80 cash": the last number is the price; the category follows earlier purchases with the same name.
+export function parseSpend(line, money) {
+  let pay = "card";
+  const words = line.trim().split(/\s+/).filter((w) => {
+    const l = low(w);
+    if (["nakit", "cash"].includes(l)) { pay = "cash"; return false; }
+    if (["jest", "gift"].includes(l)) { pay = "gift"; return false; }
+    return !["kart", "card", "tl", "₺"].includes(l);
+  });
+  let i = words.length - 1;
+  while (i >= 0 && !/^\d[\d.,]*(tl|₺)?$/i.test(words[i])) i--;
+  if (i < 0) return null;
+  const amount = parseAmount(words[i]), desc = words.filter((_, j) => j !== i).join(" ");
+  if (!amount || !desc) return null;
+  const earlier = Object.keys(money.months).sort().flatMap((m) => money.months[m].items).reverse().find((x) => low(x.desc) === low(desc));
+  return { desc, amount, pay, cat: earlier?.cat || "want" };
+}
+
+function useMoney() {
+  const app = useApp();
+  const b = BSTR[app.lang];
+  const fmt = (n) => new Intl.NumberFormat(app.lang === "tr" ? "tr-TR" : "en-US", { minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 }).format(n) + " ₺";
+  const cats = allCats(app.s.money);
+  const catOf = (id) => cats.find((c) => c.id === id) || cats[1];
+  return { ...app, b, fmt, cats, catOf, money: app.s.money };
+}
+const selectCls = `${inputCls} !w-auto`;
+const Bar = ({ value, color }) => (
+  <div className="h-2 rounded-full bg-[#111c16] overflow-hidden"><div className="h-full rounded-full" style={{ width: `${Math.min(100, value)}%`, background: color }} /></div>
+);
+const PayChip = ({ pay, b }) => (
+  <span className={`shrink-0 rounded-md px-2 py-0.5 text-[11px] font-semibold ${pay === "cash" ? "bg-[#d8c14f] text-[#111c16]" : pay === "gift" ? "bg-[#b197e0] text-[#111c16]" : "bg-[#2a4a38] text-[#c5e0cd]"}`}>
+    {pay === "cash" ? b.cash : pay === "gift" ? b.giftPay : b.card}
+  </span>
+);
+
+function BudgetCard({ className }) {
+  const { b, fmt, money, today } = useMoney();
+  const m = getMonth(money, today.slice(0, 7));
+  const left = total(m.income) - total(paid(m.items));
+  return (
+    <Card icon={Wallet} title={b.budget} className={className} right={<a href="#money" className={`text-xs text-[#88b097] hover:text-white ${focusRing}`}>{b.open} →</a>}>
+      <div className="flex flex-wrap justify-between gap-4">
+        <p className="text-xs text-[#8aa596]">{b.remaining}<span className={`block font-mono text-3xl ${left < 0 ? "text-[#f0b4a8]" : "text-[#c5e0cd]"}`}>{fmt(left)}</span></p>
+        <p className="text-xs text-[#8aa596] text-right">{b.today}<span className="block font-mono text-xl text-[#c5e0cd]">{fmt(total(paid(m.items.filter((x) => x.date === today))))}</span></p>
+      </div>
+    </Card>
+  );
+}
+
+function SpendForm({ month, editing, onDone }) {
+  const { b, up, cats, money, today, lang } = useMoney();
+  const fresh = () => ({ date: today.startsWith(month) ? today : `${month}-01`, cat: "want", desc: "", amount: "", pay: "card" });
+  const [f, setF] = useState(fresh);
+  const [quick, setQuick] = useState("");
+  const [bad, setBad] = useState(false);
+  useEffect(() => { setF(editing ? { ...editing, amount: String(editing.amount).replace(".", lang === "tr" ? "," : ".") } : fresh()); }, [editing, month]);
+  const put = (item) => up((d) => {
+    if (editing) for (const m of Object.values(d.money.months)) m.items = m.items.filter((x) => x.id !== editing.id);
+    ensureMonth(d, item.date.slice(0, 7)).items.push(item);
+  });
+  const submit = (e) => {
+    e.preventDefault();
+    const amount = parseAmount(f.amount);
+    if (!amount || !f.date) return;
+    put({ ...f, id: editing?.id || uid(), amount, desc: f.desc.trim() });
+    setF({ ...fresh(), date: f.date, cat: f.cat, pay: f.pay }); onDone();
+  };
+  const addQuick = (e) => {
+    e.preventDefault();
+    const x = parseSpend(quick, money);
+    setBad(!x);
+    if (!x) return;
+    up((d) => { ensureMonth(d, month).items.push({ ...x, id: uid(), date: today.startsWith(month) ? today : `${month}-01` }); });
+    setQuick("");
+  };
+  return (
+    <div className="flex flex-col gap-3">
+      <form onSubmit={addQuick} className="flex gap-2">
+        <input id="quick-spend" className={inputCls} placeholder={b.quick} aria-label={b.quick} value={quick} onChange={(e) => setQuick(e.target.value)} />
+        <Btn primary type="submit" aria-label={b.quickAdd}><Plus size={16} /></Btn>
+      </form>
+      {bad && <p role="alert" className="text-xs text-[#f0b4a8]">{b.quickBad}</p>}
+      <form onSubmit={submit} className="flex flex-wrap gap-2">
+        <input type="date" className={selectCls} aria-label={b.date} value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} />
+        <select className={selectCls} aria-label={b.category} value={f.cat} onChange={(e) => setF({ ...f, cat: e.target.value })}>{cats.map((c) => <option key={c.id} value={c.id}>{c[lang]}</option>)}</select>
+        <input className={`${inputCls} !w-auto flex-1 basis-40`} placeholder={b.desc} aria-label={b.desc} value={f.desc} onChange={(e) => setF({ ...f, desc: e.target.value })} />
+        <input inputMode="decimal" className={`${inputCls} !w-28 font-mono`} placeholder={b.amount} aria-label={b.amount} value={f.amount} onChange={(e) => setF({ ...f, amount: e.target.value })} />
+        <select className={selectCls} aria-label={b.pay} value={f.pay} onChange={(e) => setF({ ...f, pay: e.target.value })}>
+          <option value="card">{b.card}</option><option value="cash">{b.cash}</option><option value="gift">{b.giftPay}</option>
+        </select>
+        <Btn type="submit">{editing ? b.save : b.add}</Btn>
+        {editing && <Btn onClick={onDone}>{b.cancel}</Btn>}
+      </form>
+    </div>
+  );
+}
+
+function SpendList({ month, onEdit }) {
+  const { b, fmt, up, money, cats, catOf, lang, locale } = useMoney();
+  const [sort, setSort] = useState(0);
+  const [cat, setCat] = useState("");
+  const [q, setQ] = useState("");
+  const [gone, setGone] = useState(null);
+  const items = getMonth(money, month).items;
+  const order = (id) => cats.findIndex((c) => c.id === id);
+  const sorters = [
+    (x, y) => y.date.localeCompare(x.date), (x, y) => x.date.localeCompare(y.date),
+    (x, y) => order(x.cat) - order(y.cat) || y.date.localeCompare(x.date), (x, y) => y.amount - x.amount, (x, y) => x.amount - y.amount,
+  ];
+  const list = items.filter((x) => (!cat || x.cat === cat) && low(x.desc).includes(low(q))).sort(sorters[sort]);
+  const remove = (item) => { setGone(item); up((d) => { const m = d.money.months[month]; m.items = m.items.filter((x) => x.id !== item.id); }); };
+  return (
+    <Card icon={ListTodo} title={b.list} right={<span className="font-mono text-sm text-[#c5e0cd]">{fmt(total(paid(list)))}</span>}>
+      <div className="flex flex-wrap gap-2">
+        <select className={selectCls} aria-label={b.sort} value={sort} onChange={(e) => setSort(+e.target.value)}>{b.sorts.map((x, i) => <option key={x} value={i}>{x}</option>)}</select>
+        <select className={selectCls} aria-label={b.category} value={cat} onChange={(e) => setCat(e.target.value)}><option value="">{b.all}</option>{cats.map((c) => <option key={c.id} value={c.id}>{c[lang]}</option>)}</select>
+        <input className={`${inputCls} !w-auto flex-1 basis-32`} placeholder={b.search} aria-label={b.search} value={q} onChange={(e) => setQ(e.target.value)} />
+      </div>
+      {gone && <p role="status" className="flex items-center gap-3 text-sm text-[#8aa596]">{b.removed}: {gone.desc}
+        <button type="button" className={`underline text-[#c5e0cd] ${focusRing}`} onClick={() => { up((d) => { ensureMonth(d, month).items.push(gone); }); setGone(null); }}>{b.undo}</button></p>}
+      {list.length === 0 ? <p className="text-sm text-[#8aa596]">{b.empty}</p> : (
+        <ul className="flex flex-col max-h-[32rem] overflow-y-auto pr-1">
+          {list.map((x, i) => {
+            const c = catOf(x.cat);
+            return (
+              <React.Fragment key={x.id}>
+                {sort === 2 && list[i - 1]?.cat !== x.cat && (
+                  <li className="flex justify-between pt-3 pb-1 text-xs font-semibold" style={{ color: c.color }}><span>{c[lang]}</span><span className="font-mono">{fmt(total(paid(list.filter((y) => y.cat === x.cat))))}</span></li>
+                )}
+                <li className="flex items-center gap-2 border-t border-[#2a4034] py-2">
+                  <span className="w-1.5 self-stretch rounded-full" style={{ background: c.color }} aria-hidden />
+                  <button type="button" onClick={() => onEdit(x)} className={`flex-1 min-w-0 text-left ${focusRing}`}>
+                    <span className="block text-sm break-words">{x.desc || "—"}</span>
+                    <span className="block text-[11px] text-[#8aa596]">{fromKey(x.date).toLocaleDateString(locale, { day: "2-digit", month: "short" })} · {c[lang]}</span>
+                  </button>
+                  <span className="font-mono text-sm text-[#c5e0cd] whitespace-nowrap">{fmt(x.amount)}</span>
+                  <PayChip pay={x.pay} b={b} />
+                  <IconX label={t_remove(lang)} onClick={() => remove(x)} />
+                </li>
+              </React.Fragment>
+            );
+          })}
+        </ul>
+      )}
+    </Card>
+  );
+}
+const t_remove = (lang) => STR[lang].remove;
+
+function Extras({ month }) {
+  const { b, fmt, up, money, cats, lang, today } = useMoney();
+  const [fx, setFx] = useState({ desc: "", amount: "", cat: "bill", day: "1" });
+  const [debt, setDebt] = useState({ who: "", amount: "", dir: "owe" });
+  const [goal, setGoal] = useState({ name: "", target: "" });
+  const [dep, setDep] = useState({});
+  const items = getMonth(money, month).items;
+  const addFixed = (f) => up((d) => {
+    const day = clamp(f.day, 1, daysIn(month));
+    ensureMonth(d, month).items.push({ id: uid(), fixedId: f.id, date: `${month}-${pad(day)}`, cat: f.cat, desc: f.desc, amount: f.amount, pay: "card" });
+  });
+  return (
+    <>
+      <Card icon={Repeat} title={b.fixed}>
+        <p className="text-xs text-[#8aa596]">{b.fixedHint}</p>
+        <ul className="flex flex-col gap-2">
+          {money.fixed.map((f) => {
+            const has = items.some((x) => x.fixedId === f.id);
+            return (
+              <li key={f.id} className="flex items-center gap-2 text-sm">
+                <span className="flex-1 min-w-0 break-words">{f.desc}</span><span className="font-mono text-[#c5e0cd]">{fmt(f.amount)}</span>
+                <Btn disabled={has} onClick={() => addFixed(f)}>{has ? b.added : b.addMonth}</Btn>
+                <IconX label={t_remove(lang)} onClick={() => up((d) => { d.money.fixed = d.money.fixed.filter((x) => x.id !== f.id); })} />
+              </li>
+            );
+          })}
+        </ul>
+        <form className="flex flex-wrap gap-2" onSubmit={(e) => { e.preventDefault(); const amount = parseAmount(fx.amount); if (!amount || !fx.desc.trim()) return; up((d) => { d.money.fixed.push({ id: uid(), desc: fx.desc.trim(), amount, cat: fx.cat, day: clamp(+fx.day || 1, 1, 31) }); }); setFx({ ...fx, desc: "", amount: "" }); }}>
+          <input className={`${inputCls} !w-auto flex-1 basis-32`} placeholder={b.desc} aria-label={`${b.fixed}: ${b.desc}`} value={fx.desc} onChange={(e) => setFx({ ...fx, desc: e.target.value })} />
+          <input inputMode="decimal" className={`${inputCls} !w-24 font-mono`} placeholder={b.amount} aria-label={`${b.fixed}: ${b.amount}`} value={fx.amount} onChange={(e) => setFx({ ...fx, amount: e.target.value })} />
+          <input inputMode="numeric" className={`${inputCls} !w-16 font-mono`} aria-label={b.dayOfMonth} title={b.dayOfMonth} value={fx.day} onChange={(e) => setFx({ ...fx, day: e.target.value })} />
+          <select className={selectCls} aria-label={`${b.fixed}: ${b.category}`} value={fx.cat} onChange={(e) => setFx({ ...fx, cat: e.target.value })}>{cats.map((c) => <option key={c.id} value={c.id}>{c[lang]}</option>)}</select>
+          <Btn type="submit">{b.saveFixed}</Btn>
+        </form>
+      </Card>
+      <Card icon={Users} title={b.debts} right={<span className="font-mono text-xs text-[#8aa596]">{b.iOwe} {fmt(total(money.debts.filter((x) => x.dir === "owe")))} · {b.owesMe} {fmt(total(money.debts.filter((x) => x.dir === "owed")))}</span>}>
+        <ul className="flex flex-col gap-2">
+          {money.debts.map((x) => (
+            <li key={x.id} className="flex items-center gap-2 text-sm">
+              <span className="flex-1 min-w-0 break-words">{x.who}<span className={`ml-2 text-xs ${x.dir === "owe" ? "text-[#f0b4a8]" : "text-[#88b097]"}`}>{x.dir === "owe" ? b.iOwe : b.owesMe}</span></span>
+              <span className="font-mono">{fmt(x.amount)}</span>
+              <Btn onClick={() => up((d) => { d.money.debts = d.money.debts.filter((y) => y.id !== x.id); })}>{b.settle}</Btn>
+            </li>
+          ))}
+        </ul>
+        <form className="flex flex-wrap gap-2" onSubmit={(e) => { e.preventDefault(); const amount = parseAmount(debt.amount); if (!amount || !debt.who.trim()) return; up((d) => { d.money.debts.push({ id: uid(), who: debt.who.trim(), amount, dir: debt.dir }); }); setDebt({ ...debt, who: "", amount: "" }); }}>
+          <input className={`${inputCls} !w-auto flex-1 basis-32`} placeholder={b.who} aria-label={b.who} value={debt.who} onChange={(e) => setDebt({ ...debt, who: e.target.value })} />
+          <input inputMode="decimal" className={`${inputCls} !w-24 font-mono`} placeholder={b.amount} aria-label={`${b.debts}: ${b.amount}`} value={debt.amount} onChange={(e) => setDebt({ ...debt, amount: e.target.value })} />
+          <select className={selectCls} aria-label={b.debts} value={debt.dir} onChange={(e) => setDebt({ ...debt, dir: e.target.value })}><option value="owe">{b.iOwe}</option><option value="owed">{b.owesMe}</option></select>
+          <Btn type="submit">{b.add}</Btn>
+        </form>
+      </Card>
+      <Card icon={PiggyBank} title={b.goals}>
+        <ul className="flex flex-col gap-3">
+          {money.goals.map((g) => (
+            <li key={g.id} className="flex flex-col gap-1.5 text-sm">
+              <div className="flex items-center gap-2"><span className="flex-1 min-w-0 break-words">{g.name}</span><span className="font-mono text-xs text-[#c5e0cd]">{fmt(g.saved)} / {fmt(g.target)}</span>
+                <IconX label={t_remove(lang)} onClick={() => up((d) => { d.money.goals = d.money.goals.filter((y) => y.id !== g.id); })} /></div>
+              <Bar value={(g.saved / g.target) * 100} color="#88b097" />
+              <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); const n = parseAmount(dep[g.id] || ""); if (!n) return; up((d) => { const y = d.money.goals.find((z) => z.id === g.id); y.saved = Math.round((y.saved + n) * 100) / 100; }); setDep({ ...dep, [g.id]: "" }); }}>
+                <input inputMode="decimal" className={`${inputCls} font-mono`} placeholder={b.amount} aria-label={`${g.name}: ${b.deposit}`} value={dep[g.id] || ""} onChange={(e) => setDep({ ...dep, [g.id]: e.target.value })} />
+                <Btn type="submit" className="shrink-0">{b.deposit}</Btn>
+              </form>
+            </li>
+          ))}
+        </ul>
+        <form className="flex flex-wrap gap-2" onSubmit={(e) => { e.preventDefault(); const target = parseAmount(goal.target); if (!target || !goal.name.trim()) return; up((d) => { d.money.goals.push({ id: uid(), name: goal.name.trim(), target, saved: 0 }); }); setGoal({ name: "", target: "" }); }}>
+          <input className={`${inputCls} !w-auto flex-1 basis-32`} placeholder={b.goalName} aria-label={b.goalName} value={goal.name} onChange={(e) => setGoal({ ...goal, name: e.target.value })} />
+          <input inputMode="decimal" className={`${inputCls} !w-28 font-mono`} placeholder={b.target} aria-label={b.target} value={goal.target} onChange={(e) => setGoal({ ...goal, target: e.target.value })} />
+          <Btn type="submit">{b.add}</Btn>
+        </form>
+      </Card>
+    </>
+  );
+}
+
+function Money() {
+  const { b, fmt, up, money, cats, lang, locale, today } = useMoney();
+  const current = today.slice(0, 7);
+  const [month, setMonth] = useState(current);
+  const [editing, setEditing] = useState(null);
+  const [text, setText] = useState("");
+  const [msg, setMsg] = useState("");
+  const [inc, setInc] = useState({ name: "", amount: "" });
+  const months = [...new Set([...Object.keys(money.months), current, month])].sort();
+  const m = getMonth(money, month);
+  const spentList = paid(m.items);
+  const income = total(m.income), spent = total(spentList), left = Math.round((income - spent) * 100) / 100;
+  const daysLeft = month === current ? daysIn(month) - +today.slice(8) + 1 : month > current ? daysIn(month) : 0;
+  const prev = total(paid(getMonth(money, monthShift(month, -1)).items));
+  const perDay = Array.from({ length: daysIn(month) }, (_, i) => total(spentList.filter((x) => +x.date.slice(8) === i + 1)));
+  const maxDay = Math.max(1, ...perDay);
+  const pick = (k) => { setMonth(k); setEditing(null); setMsg(""); };
+  const runImport = (source) => {
+    const rows = readRows(parseTable(source));
+    const trial = structuredClone({ money });
+    const res = importInto(trial, rows);
+    up((d) => { importInto(d, rows); });
+    setMsg(b.imported.replace("{n}", res.n).replace("{s}", res.skipped));
+    if (rows.length) { setMonth(rows[rows.length - 1].date.slice(0, 7)); setText(""); }
+  };
+  const exportCsv = async () => {
+    const safe = (v) => `"${String(v).replace(/^([=+\-@])/, "'$1").replace(/"/g, '""')}"`;
+    const head = [b.date, b.category, b.desc, b.amount, b.pay];
+    const rows = [...m.items].sort((x, y) => x.date.localeCompare(y.date)).map((x) => [
+      x.date.split("-").reverse().join("."), (cats.find((c) => c.id === x.cat) || cats[1])[lang], x.desc + (x.pay === "gift" ? ` [${x.amount}]` : ""),
+      x.pay === "gift" ? "" : String(x.amount).replace(".", ","), x.pay === "cash" ? b.cash : x.pay === "gift" ? "" : b.card,
+    ]);
+    const result = await saveFile(`steady-${month}.csv`, "\ufeff" + [head, ...rows].map((r) => r.map(safe).join(";")).join("\r\n"), "text/csv;charset=utf-8");
+    setMsg(result === "ok" ? b.exported : result === "fail" ? b.exportFail : "");
+  };
+  const stat = (label, value, cls = "text-[#c5e0cd]") => (
+    <div className="min-w-0 rounded-2xl bg-[#1a2b22] border border-[#2a4034] p-4"><p className="text-xs text-[#8aa596]">{label}</p><p className={`font-mono text-2xl break-words ${cls}`}>{value}</p></div>
+  );
+  return (
+    <div className="flex flex-col gap-4">
+      <nav className="flex gap-2 overflow-x-auto pb-1" aria-label={b.budget}>
+        {months.map((k) => (
+          <button key={k} type="button" aria-pressed={k === month} onClick={() => pick(k)} className={`whitespace-nowrap rounded-full px-4 py-2 text-sm capitalize ${k === month ? "bg-[#c5e0cd] text-[#111c16] font-semibold" : "border border-[#2a4034] text-[#8aa596]"} ${focusRing}`}>{monthName(k, locale)}</button>
+        ))}
+        <Btn className="!rounded-full whitespace-nowrap" onClick={() => {
+          const last = months[months.length - 1], next = monthShift(last, 1);
+          up((d) => { const fresh = ensureMonth(d, next); if (!fresh.income.length) fresh.income = getMonth(d.money, last).income.map((x) => ({ ...x, id: uid() })); });
+          pick(next);
+        }}><Plus size={14} />{b.newMonth}</Btn>
+      </nav>
+      <div className="grid gap-3 grid-cols-2 lg:grid-cols-4">
+        {stat(b.remaining, fmt(left), left < 0 ? "text-[#f0b4a8]" : "text-[#c5e0cd]")}
+        {stat(b.income, fmt(income))}
+        {stat(b.spent, fmt(spent))}
+        {stat(b.perDay, daysLeft ? fmt(Math.max(0, Math.floor(left / daysLeft))) : "—")}
+      </div>
+      <div className="grid gap-4 lg:grid-cols-12 items-start">
+        <div className="min-w-0 flex flex-col gap-4 lg:col-span-7">
+          <Card icon={Plus} title={b.quickAdd}><SpendForm month={month} editing={editing} onDone={() => setEditing(null)} /></Card>
+          <SpendList key={month} month={month} onEdit={(x) => { setEditing(x); document.getElementById("quick-spend")?.scrollIntoView({ block: "center" }); }} />
+          <Card icon={Activity} title={b.daily} right={prev > 0 && <span className="text-xs text-[#8aa596]">{b.vsPrev} <b className="font-mono text-[#c5e0cd]">{fmt(prev)}</b></span>}>
+            <div className="flex items-end gap-px h-24">
+              {perDay.map((v, i) => <div key={i} title={`${i + 1}: ${fmt(v)}`} className="flex-1 min-w-0 rounded-t bg-[#88b097]" style={{ height: `${Math.max(2, (v / maxDay) * 100)}%`, opacity: v ? 1 : 0.2 }} />)}
+            </div>
+          </Card>
+        </div>
+        <div className="min-w-0 flex flex-col gap-4 lg:col-span-5">
+          <Card icon={Wallet} title={b.income}>
+            <ul className="flex flex-col gap-1.5">
+              {m.income.map((x) => (
+                <li key={x.id} className="flex items-center gap-2 text-sm"><span className="flex-1 min-w-0 break-words">{x.name}</span><span className="font-mono text-[#c5e0cd]">{fmt(x.amount)}</span>
+                  <IconX label={t_remove(lang)} onClick={() => up((d) => { const y = d.money.months[month]; y.income = y.income.filter((z) => z.id !== x.id); })} /></li>
+              ))}
+            </ul>
+            <form className="flex flex-wrap gap-2" onSubmit={(e) => { e.preventDefault(); const amount = parseAmount(inc.amount); if (!amount) return; up((d) => { ensureMonth(d, month).income.push({ id: uid(), name: inc.name.trim() || b.income, amount }); }); setInc({ name: "", amount: "" }); }}>
+              <input className={`${inputCls} !w-auto flex-1 basis-32`} placeholder={b.incomeName} aria-label={b.incomeName} value={inc.name} onChange={(e) => setInc({ ...inc, name: e.target.value })} />
+              <input inputMode="decimal" className={`${inputCls} !w-28 font-mono`} placeholder={b.amount} aria-label={`${b.income}: ${b.amount}`} value={inc.amount} onChange={(e) => setInc({ ...inc, amount: e.target.value })} />
+              <Btn type="submit">{b.addIncome}</Btn>
+            </form>
+          </Card>
+          <Card icon={Grid3x3} title={b.byCat}>
+            <ul className="flex flex-col gap-3">
+              {cats.map((c) => {
+                const sum = total(spentList.filter((x) => x.cat === c.id)), limit = money.limits[c.id] || 0;
+                const over = limit > 0 && sum > limit;
+                return (
+                  <li key={c.id} className="flex flex-col gap-1">
+                    <div className="flex items-center gap-2 text-sm"><span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: c.color }} /><span className="flex-1 min-w-0">{c[lang]}</span>
+                      <span className="font-mono text-[#c5e0cd]">{fmt(sum)}</span><span className="font-mono text-xs text-[#8aa596] w-10 text-right">{spent ? Math.round((sum / spent) * 100) : 0}%</span></div>
+                    <Bar value={limit ? (sum / limit) * 100 : spent ? (sum / spent) * 100 : 0} color={over ? "#f0b4a8" : c.color} />
+                    <label className="flex items-center gap-2 text-[11px] text-[#8aa596]">{b.limit}
+                      <input inputMode="numeric" className={`w-20 rounded bg-[#111c16] border border-[#2a4034] px-1.5 py-0.5 font-mono ${focusRing}`} value={money.limits[c.id] || ""} placeholder="—" onChange={(e) => up((d) => { const n = parseInt(e.target.value.replace(/\D/g, ""), 10); if (n) d.money.limits[c.id] = n; else delete d.money.limits[c.id]; })} />
+                      {over && <span className="text-[#f0b4a8]">{fmt(sum - limit)} {b.over}</span>}
+                    </label>
+                  </li>
+                );
+              })}
+            </ul>
+            <Adder placeholder={b.newCat} onAdd={(name) => up((d) => { d.money.cats.push({ id: uid(), en: name, tr: name, color: EXTRA_COLORS[d.money.cats.length % EXTRA_COLORS.length] }); })} />
+          </Card>
+          <Card icon={Wallet} title={b.byPay}>
+            {[["cash", b.cash], ["card", b.card], ["gift", b.gift]].map(([k, label]) => (
+              <div key={k} className="flex items-center justify-between gap-2 text-sm"><span className="flex items-center gap-2"><PayChip pay={k} b={b} />{k === "gift" && <span className="text-xs text-[#8aa596]">{label}</span>}</span>
+                <span className="font-mono text-[#c5e0cd]">{fmt(total(m.items.filter((x) => x.pay === k)))}</span></div>
+            ))}
+          </Card>
+          <Extras month={month} />
+          <Card icon={Upload} title={b.tools}>
+            <p className="text-xs text-[#8aa596]">{b.importHint}</p>
+            <textarea rows={3} className={`${inputCls} font-mono text-xs`} aria-label={b.importBtn} value={text} onChange={(e) => setText(e.target.value)} />
+            <div className="flex flex-wrap gap-2">
+              <Btn onClick={() => runImport(text)} disabled={!text.trim()}><Upload size={14} />{b.importBtn}</Btn>
+              <label className="inline-flex items-center rounded-lg border border-[#2a4034] px-3 py-2 text-sm text-[#c5e0cd] cursor-pointer focus-within:ring-2 focus-within:ring-[#c5e0cd]">{b.file}
+                <input type="file" accept=".csv,.tsv,.txt,text/csv" className="sr-only" onChange={async (e) => { const f = e.target.files[0]; e.target.value = ""; if (f) runImport(await f.text()); }} />
+              </label>
+              <Btn onClick={exportCsv} disabled={!m.items.length}><Copy size={14} />{b.exportBtn}</Btn>
+            </div>
+            {msg && <p role="status" className="text-sm text-[#c5e0cd]">{msg}</p>}
+          </Card>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 /* ---------- pages ---------- */
 function scoreOf(s, k) {
   const d = s.days[k] || {};
@@ -892,6 +1355,7 @@ function Today() {
         <Water className="xl:col-span-4" />
         <Sleep className="xl:col-span-4" />
         <Focus className="xl:col-span-4" />
+        <BudgetCard className="md:col-span-2 xl:col-span-12" />
         <TodayPlan className="md:col-span-1 xl:col-span-6" />
         <Since className="md:col-span-1 xl:col-span-6" />
         <Habits className="md:col-span-2 xl:col-span-7" />
@@ -1150,7 +1614,7 @@ export default function App() {
   }, [now, s.timer.endAt]);
 
   const ctx = { s, up, replace: setS, t, lang, locale, now, today, day: s.days[today] || {}, setDay };
-  const Page = { today: Today, week: Week, 2027: Year, maps: Maps, notes: Notes, me: Me }[tab];
+  const Page = { today: Today, money: Money, week: Week, 2027: Year, maps: Maps, notes: Notes, me: Me }[tab];
 
   return (
     <Ctx.Provider value={ctx}>
@@ -1181,10 +1645,14 @@ export default function App() {
             </div>
           </div>
         </header>
-        <main className="mx-auto max-w-7xl px-4 py-5">
+        <main className="mx-auto max-w-7xl px-4 pt-5 pb-24">
           {!storageOk && <p role="alert" className="mb-4 rounded-lg border border-[#f0b4a8] text-[#f0b4a8] p-3 text-sm">{t.noSave}</p>}
           <Page />
         </main>
+        <button type="button" aria-label={BSTR[lang].quickAdd} title={BSTR[lang].quickAdd}
+          onClick={() => { window.location.hash = "money"; setTab("money"); setTimeout(() => { const el = document.getElementById("quick-spend"); el?.scrollIntoView({ block: "center" }); el?.focus({ preventScroll: true }); }, 60); }}
+          style={{ bottom: "calc(env(safe-area-inset-bottom, 0px) + 1rem)" }}
+          className={`fixed right-4 z-20 grid place-items-center w-14 h-14 rounded-full bg-[#c5e0cd] text-[#111c16] shadow-xl shadow-black/40 ${focusRing}`}><Plus size={26} /></button>
       </div>
     </Ctx.Provider>
   );
