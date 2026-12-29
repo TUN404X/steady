@@ -414,6 +414,19 @@ function Sleep({ className }) {
   );
 }
 
+// Browsers only allow sound after a tap, so the audio context is opened on Start.
+let audio;
+const unlockSound = () => { try { audio ||= new (window.AudioContext || window.webkitAudioContext)(); audio.resume(); } catch { audio = null; } };
+function chime() {
+  navigator.vibrate?.([200, 100, 200]);
+  if (!audio) return;
+  [0, 0.3, 0.6].forEach((at) => {
+    const osc = audio.createOscillator(), gain = audio.createGain(), t0 = audio.currentTime + at;
+    osc.frequency.value = 880; gain.gain.setValueAtTime(0.2, t0); gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.25);
+    osc.connect(gain).connect(audio.destination); osc.start(t0); osc.stop(t0 + 0.25);
+  });
+}
+
 function Focus({ className }) {
   const { s, up, day, t, now } = useApp();
   const { left, total, endAt } = s.timer;
@@ -426,10 +439,10 @@ function Focus({ className }) {
     const spent = d.timer.total - cur;
     d.timer = { left: next, total: next ? spent + next : 0, endAt: d.timer.endAt && next ? Date.now() + next * 1000 : null };
   });
-  const toggle = () => up((d) => {
+  const toggle = () => { if (!endAt) unlockSound(); up((d) => {
     if (d.timer.endAt) { d.timer.left = Math.max(0, Math.ceil((d.timer.endAt - Date.now()) / 1000)); d.timer.endAt = null; }
     else if (d.timer.left > 0) d.timer.endAt = Date.now() + d.timer.left * 1000;
-  });
+  }); };
   const logReset = () => up((d) => {
     const cur = d.timer.endAt ? Math.max(0, Math.ceil((d.timer.endAt - Date.now()) / 1000)) : d.timer.left;
     const k = keyOf(new Date());
@@ -880,6 +893,7 @@ const BSTR = {
     debts: "Debts", who: "Who", iOwe: "I owe", owesMe: "Owes me", settle: "Settled", goals: "Savings goals", goalName: "Saving for", target: "Target", deposit: "Add money",
     newMonth: "New month", newCat: "New category", tools: "Import and export", importHint: "Copy the rows from your sheet (Date, Category, What, Amount, Payment) and paste here, or pick a CSV file. Rows already added are skipped.",
     importBtn: "Import rows", file: "Pick CSV file", imported: "{n} rows added, {s} skipped. Check the month total against your sheet.", exportBtn: "Export month (CSV)", exported: "File saved.", exportFail: "This view cannot save files.",
+    delMonth: "Delete this month", delSure: "{n} entries will go. Tap again to delete", monthGone: "{m} deleted", noIncome: "Add income to see it", top: "Highest days", dayAvg: "Average per spending day", aboveAvg: "Above average", tapDay: "Tap a bar or a day to see what you bought.", noSpend: "No spending on this day.", withdraw: "Take out", delCat: "Delete category (entries move to Shopping (fun))",
     budget: "Budget", today: "Spent today", open: "Open budget", quickAdd: "Add spending",
   },
   tr: {
@@ -892,6 +906,7 @@ const BSTR = {
     debts: "Borç / alacak", who: "Kim", iOwe: "Borcum", owesMe: "Alacağım", settle: "Ödendi", goals: "Birikim hedefleri", goalName: "Ne için", target: "Hedef", deposit: "Para ekle",
     newMonth: "Yeni ay", newCat: "Yeni kategori", tools: "İçe ve dışa aktar", importHint: "Tablondaki satırları (Tarih, Kategori, Ne aldın, Tutar, Ödeme) kopyalayıp buraya yapıştır ya da CSV dosyası seç. Daha önce eklenen satırlar atlanır.",
     importBtn: "Satırları aktar", file: "CSV dosyası seç", imported: "{n} satır eklendi, {s} atlandı. Ayın toplamını tablonla karşılaştır.", exportBtn: "Ayı dışa aktar (CSV)", exported: "Dosya kaydedildi.", exportFail: "Bu görünümde dosya kaydedilemiyor.",
+    delMonth: "Bu ayı sil", delSure: "{n} kayıt silinecek. Silmek için tekrar dokun", monthGone: "{m} silindi", noIncome: "Görmek için gelir ekle", top: "En çok harcadığın günler", dayAvg: "Harcama yapılan günlerin ortalaması", aboveAvg: "Ortalamanın üstü", tapDay: "Ne aldığını görmek için bir çubuğa ya da güne dokun.", noSpend: "Bu günde harcama yok.", withdraw: "Çek", delCat: "Kategoriyi sil (kayıtlar Alışveriş (Keyfi) olur)",
     budget: "Bütçe", today: "Bugün harcanan", open: "Bütçeyi aç", quickAdd: "Harcama ekle",
   },
 };
@@ -1017,7 +1032,7 @@ function BudgetCard({ className }) {
   return (
     <Card icon={Wallet} title={b.budget} className={className} right={<a href="#money" className={`text-xs text-[#88b097] hover:text-white ${focusRing}`}>{b.open} →</a>}>
       <div className="flex flex-wrap justify-between gap-4">
-        <p className="text-xs text-[#8aa596]">{b.remaining}<span className={`block font-mono text-3xl ${left < 0 ? "text-[#f0b4a8]" : "text-[#c5e0cd]"}`}>{fmt(left)}</span></p>
+        <p className="text-xs text-[#8aa596]">{b.remaining}<span className={`block font-mono text-3xl ${m.income.length && left < 0 ? "text-[#f0b4a8]" : "text-[#c5e0cd]"}`}>{m.income.length ? fmt(left) : "—"}</span></p>
         <p className="text-xs text-[#8aa596] text-right">{b.today}<span className="block font-mono text-xl text-[#c5e0cd]">{fmt(total(paid(m.items.filter((x) => x.date === today))))}</span></p>
       </div>
     </Card>
@@ -1186,6 +1201,7 @@ function Extras({ month }) {
               <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); const n = parseAmount(dep[g.id] || ""); if (!n) return; up((d) => { const y = d.money.goals.find((z) => z.id === g.id); y.saved = Math.round((y.saved + n) * 100) / 100; }); setDep({ ...dep, [g.id]: "" }); }}>
                 <input inputMode="decimal" className={`${inputCls} font-mono`} placeholder={b.amount} aria-label={`${g.name}: ${b.deposit}`} value={dep[g.id] || ""} onChange={(e) => setDep({ ...dep, [g.id]: e.target.value })} />
                 <Btn type="submit" className="shrink-0">{b.deposit}</Btn>
+                <Btn className="shrink-0" disabled={!g.saved} onClick={() => { const n = parseAmount(dep[g.id] || ""); if (!n) return; up((d) => { const y = d.money.goals.find((z) => z.id === g.id); y.saved = Math.max(0, Math.round((y.saved - n) * 100) / 100); }); setDep({ ...dep, [g.id]: "" }); }}>{b.withdraw}</Btn>
               </form>
             </li>
           ))}
@@ -1197,6 +1213,68 @@ function Extras({ month }) {
         </form>
       </Card>
     </>
+  );
+}
+
+function DailyChart({ month, items, prev }) {
+  const { b, fmt, locale } = useMoney();
+  const list = paid(items);
+  const days = Array.from({ length: daysIn(month) }, (_, i) => {
+    const rows = list.filter((x) => +x.date.slice(8) === i + 1).sort((x, y) => y.amount - x.amount);
+    return { n: i + 1, rows, sum: total(rows) };
+  });
+  const spentDays = days.filter((d) => d.sum > 0);
+  const top = [...spentDays].sort((x, y) => y.sum - x.sum).slice(0, 3);
+  const avg = spentDays.length ? total(list) / spentDays.length : 0;
+  const max = Math.max(1, ...days.map((d) => d.sum));
+  const [picked, setPicked] = useState(0);
+  const day = days[picked - 1] || (top[0] && days[top[0].n - 1]);
+  const label = (n, opts = { day: "numeric", month: "long", weekday: "long" }) => fromKey(`${month}-${pad(n)}`).toLocaleDateString(locale, opts);
+  return (
+    <Card icon={Activity} title={b.daily} right={prev > 0 && <span className="text-xs text-[#8aa596]">{b.vsPrev} <b className="font-mono text-[#c5e0cd]">{fmt(prev)}</b></span>}>
+      {!spentDays.length ? <p className="text-sm text-[#8aa596]">{b.empty}</p> : (
+        <>
+          <div>
+            <div className="relative h-32 flex items-end gap-px">
+              {days.map((d) => (
+                <button key={d.n} type="button" title={`${label(d.n)}: ${fmt(d.sum)}`} aria-label={`${label(d.n)}: ${fmt(d.sum)}`} aria-pressed={day?.n === d.n} onClick={() => setPicked(d.n)}
+                  className={`flex-1 min-w-0 h-full flex items-end rounded-t ${day?.n === d.n ? "bg-[#2a4034]" : "hover:bg-[#223a2d]"} ${focusRing}`}>
+                  <span className={`block w-full rounded-t ${!d.sum ? "bg-[#2a4034]" : d.sum > avg ? "bg-[#e07a6c]" : "bg-[#88b097]"}`} style={{ height: d.sum ? `${Math.max(5, (d.sum / max) * 100)}%` : "2px" }} />
+                </button>
+              ))}
+              <div className="pointer-events-none absolute inset-x-0 border-t border-dashed border-[#c5e0cd]/60" style={{ bottom: `${(avg / max) * 100}%` }} />
+            </div>
+            <div className="flex gap-px mt-1 text-[9px] font-mono text-[#8aa596]">
+              {days.map((d) => <span key={d.n} className={`flex-1 min-w-0 flex justify-center ${day?.n === d.n ? "text-white font-bold" : ""}`}>{d.n === 1 || d.n % 5 === 0 ? d.n : ""}</span>)}
+            </div>
+          </div>
+          <p className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-[#8aa596]">
+            <span><span className="inline-block w-2.5 h-2.5 rounded-sm bg-[#e07a6c] mr-1" />{b.aboveAvg}</span>
+            <span>- - {b.dayAvg}: <b className="font-mono text-[#c5e0cd]">{fmt(Math.round(avg))}</b></span>
+          </p>
+          <div>
+            <h3 className="text-xs font-semibold text-[#8aa596] mb-2">{b.top}</h3>
+            <ol className="grid gap-2 grid-cols-3">
+              {top.map((d) => (
+                <li key={d.n} className="min-w-0"><button type="button" onClick={() => setPicked(d.n)} className={`w-full rounded-xl border p-2 text-left ${day?.n === d.n ? "border-[#c5e0cd]" : "border-[#2a4034]"} ${focusRing}`}>
+                  <span className="block text-xs text-[#8aa596]">{label(d.n, { day: "numeric", month: "short", weekday: "short" })}</span>
+                  <span className="block font-mono text-sm text-[#c5e0cd] break-words">{fmt(d.sum)}</span>
+                </button></li>
+              ))}
+            </ol>
+          </div>
+          {day && (
+            <div className="rounded-xl bg-[#111c16] p-3 text-sm" aria-live="polite">
+              <p className="flex justify-between gap-3 font-semibold text-[#c5e0cd]"><span>{label(day.n)}</span><span className="font-mono">{fmt(day.sum)}</span></p>
+              {day.rows.length === 0 ? <p className="text-[#8aa596]">{b.noSpend}</p> : day.rows.map((x) => (
+                <p key={x.id} className="flex justify-between gap-3 pt-1"><span className="min-w-0 break-words">{x.desc || "—"}</span><span className="font-mono whitespace-nowrap">{fmt(x.amount)}</span></p>
+              ))}
+            </div>
+          )}
+          <p className="text-xs text-[#8aa596]">{b.tapDay}</p>
+        </>
+      )}
+    </Card>
   );
 }
 
@@ -1214,9 +1292,15 @@ function Money() {
   const income = total(m.income), spent = total(spentList), left = Math.round((income - spent) * 100) / 100;
   const daysLeft = month === current ? daysIn(month) - +today.slice(8) + 1 : month > current ? daysIn(month) : 0;
   const prev = total(paid(getMonth(money, monthShift(month, -1)).items));
-  const perDay = Array.from({ length: daysIn(month) }, (_, i) => total(spentList.filter((x) => +x.date.slice(8) === i + 1)));
-  const maxDay = Math.max(1, ...perDay);
-  const pick = (k) => { setMonth(k); setEditing(null); setMsg(""); };
+  const [armed, setArmed] = useState("");
+  const [gone, setGone] = useState(null);
+  const deleteMonth = () => {
+    if (m.items.length && armed !== month) return setArmed(month);
+    setGone({ key: month, data: money.months[month] });
+    up((d) => { delete d.money.months[month]; });
+    setArmed(""); pick(current);
+  };
+  const pick = (k) => { setMonth(k); setEditing(null); setMsg(""); setArmed(""); };
   const runImport = (source) => {
     const rows = readRows(parseTable(source));
     const trial = structuredClone({ money });
@@ -1250,24 +1334,30 @@ function Money() {
           pick(next);
         }}><Plus size={14} />{b.newMonth}</Btn>
       </nav>
+      {(money.months[month] || gone) && (
+        <div className="flex flex-wrap items-center justify-end gap-3 text-sm">
+          {gone && (
+            <p role="status" className="mr-auto text-[#8aa596]">{b.monthGone.replace("{m}", monthName(gone.key, locale))}{" "}
+              <button type="button" className={`underline text-[#c5e0cd] ${focusRing}`} onClick={() => { up((d) => { const now = d.money.months[gone.key]; d.money.months[gone.key] = now ? { income: [...gone.data.income, ...now.income], items: [...gone.data.items, ...now.items] } : gone.data; }); pick(gone.key); setGone(null); }}>{b.undo}</button></p>
+          )}
+          {money.months[month] && <Btn className="!text-[#f0b4a8]" onClick={deleteMonth}><Trash2 size={14} />{armed === month ? b.delSure.replace("{n}", m.items.length) : b.delMonth}</Btn>}
+        </div>
+      )}
       <div className="grid gap-3 grid-cols-2 lg:grid-cols-4">
-        {stat(b.remaining, fmt(left), left < 0 ? "text-[#f0b4a8]" : "text-[#c5e0cd]")}
+        {stat(b.remaining, income ? fmt(left) : "—", income && left < 0 ? "text-[#f0b4a8]" : "text-[#c5e0cd]")}
         {stat(b.income, fmt(income))}
         {stat(b.spent, fmt(spent))}
-        {stat(b.perDay, daysLeft ? fmt(Math.max(0, Math.floor(left / daysLeft))) : "—")}
+        {stat(b.perDay, income && daysLeft ? fmt(Math.max(0, Math.floor(left / daysLeft))) : "—")}
       </div>
       <div className="grid gap-4 lg:grid-cols-12 items-start">
         <div className="min-w-0 flex flex-col gap-4 lg:col-span-7">
           <Card icon={Plus} title={b.quickAdd}><SpendForm month={month} editing={editing} onDone={() => setEditing(null)} /></Card>
           <SpendList key={month} month={month} onEdit={(x) => { setEditing(x); document.getElementById("quick-spend")?.scrollIntoView({ block: "center" }); }} />
-          <Card icon={Activity} title={b.daily} right={prev > 0 && <span className="text-xs text-[#8aa596]">{b.vsPrev} <b className="font-mono text-[#c5e0cd]">{fmt(prev)}</b></span>}>
-            <div className="flex items-end gap-px h-24">
-              {perDay.map((v, i) => <div key={i} title={`${i + 1}: ${fmt(v)}`} className="flex-1 min-w-0 rounded-t bg-[#88b097]" style={{ height: `${Math.max(2, (v / maxDay) * 100)}%`, opacity: v ? 1 : 0.2 }} />)}
-            </div>
-          </Card>
+          <DailyChart key={`chart-${month}`} month={month} items={m.items} prev={prev} />
         </div>
         <div className="min-w-0 flex flex-col gap-4 lg:col-span-5">
           <Card icon={Wallet} title={b.income}>
+            {!income && <p className="text-xs text-[#8aa596]">{b.noIncome}</p>}
             <ul className="flex flex-col gap-1.5">
               {m.income.map((x) => (
                 <li key={x.id} className="flex items-center gap-2 text-sm"><span className="flex-1 min-w-0 break-words">{x.name}</span><span className="font-mono text-[#c5e0cd]">{fmt(x.amount)}</span>
@@ -1288,7 +1378,11 @@ function Money() {
                 return (
                   <li key={c.id} className="flex flex-col gap-1">
                     <div className="flex items-center gap-2 text-sm"><span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: c.color }} /><span className="flex-1 min-w-0">{c[lang]}</span>
-                      <span className="font-mono text-[#c5e0cd]">{fmt(sum)}</span><span className="font-mono text-xs text-[#8aa596] w-10 text-right">{spent ? Math.round((sum / spent) * 100) : 0}%</span></div>
+                      <span className="font-mono text-[#c5e0cd]">{fmt(sum)}</span><span className="font-mono text-xs text-[#8aa596] w-10 text-right">{spent ? Math.round((sum / spent) * 100) : 0}%</span>
+                      {money.cats.some((x) => x.id === c.id) && <IconX label={b.delCat} onClick={() => up((d) => {
+                        d.money.cats = d.money.cats.filter((x) => x.id !== c.id); delete d.money.limits[c.id];
+                        [...Object.values(d.money.months).flatMap((x) => x.items), ...d.money.fixed].forEach((x) => { if (x.cat === c.id) x.cat = "want"; });
+                      })} />}</div>
                     <Bar value={limit ? (sum / limit) * 100 : spent ? (sum / spent) * 100 : 0} color={over ? "#f0b4a8" : c.color} />
                     <label className="flex items-center gap-2 text-[11px] text-[#8aa596]">{b.limit}
                       <input inputMode="numeric" className={`w-20 rounded bg-[#111c16] border border-[#2a4034] px-1.5 py-0.5 font-mono ${focusRing}`} value={money.limits[c.id] || ""} placeholder="—" onChange={(e) => up((d) => { const n = parseInt(e.target.value.replace(/\D/g, ""), 10); if (n) d.money.limits[c.id] = n; else delete d.money.limits[c.id]; })} />
@@ -1488,6 +1582,7 @@ function Maps() {
 function Notes() {
   const { s, up, t } = useApp();
   const [q, setQ] = useState("");
+  const [armed, setArmed] = useState("");
   const list = s.notes.filter((n) => `${n.title} ${n.body}`.toLocaleLowerCase(s.lang).includes(q.toLocaleLowerCase(s.lang)));
   const set = (id, k, v) => up((d) => { d.notes.find((n) => n.id === id)[k] = v; });
   return (
@@ -1502,7 +1597,8 @@ function Notes() {
           <article key={n.id} className="min-w-0 rounded-2xl bg-[#1a2b22] border border-[#2a4034] p-4 flex flex-col gap-2">
             <div className="flex items-center gap-2">
               <input className={`flex-1 min-w-0 bg-transparent font-semibold ${focusRing}`} placeholder={t.noteTitle} aria-label={t.noteTitle} value={n.title} onChange={(e) => set(n.id, "title", e.target.value)} />
-              <button type="button" aria-label={t.remove} className={`p-1 text-[#6f8a7b] hover:text-[#f0b4a8] ${focusRing}`} onClick={() => up((d) => { d.notes = d.notes.filter((a) => a.id !== n.id); })}><Trash2 size={15} /></button>
+              <button type="button" aria-label={t.remove} className={`p-1 text-[#6f8a7b] hover:text-[#f0b4a8] ${focusRing}`} onClick={() => { if (armed === n.id || !(n.title || n.body)) up((d) => { d.notes = d.notes.filter((a) => a.id !== n.id); }); else setArmed(n.id); }}
+                onBlur={() => setArmed("")}>{armed === n.id ? <span className="text-xs text-[#f0b4a8]">{t.sure}</span> : <Trash2 size={15} />}</button>
             </div>
             <textarea rows={6} className={`${inputCls} resize-y`} placeholder={t.noteBody} aria-label={t.noteBody} value={n.body} onChange={(e) => set(n.id, "body", e.target.value)} />
           </article>
@@ -1605,12 +1701,12 @@ export default function App() {
   // Timer reached zero (also if it ran out while the page was closed).
   useEffect(() => {
     const { endAt } = s.timer;
-    if (endAt && now.getTime() >= endAt) up((d) => {
+    if (endAt && now.getTime() >= endAt) { if (now.getTime() - endAt < 5000) chime(); up((d) => {
       if (!d.timer.endAt) return;
       const k = keyOf(new Date(d.timer.endAt));
       d.days[k] = { ...d.days[k], focus: (d.days[k]?.focus || 0) + Math.floor(d.timer.total / 60) };
       d.timer = { left: 0, total: 0, endAt: null };
-    });
+    }); }
   }, [now, s.timer.endAt]);
 
   const ctx = { s, up, replace: setS, t, lang, locale, now, today, day: s.days[today] || {}, setDay };
@@ -1623,7 +1719,7 @@ export default function App() {
           .font-sans{font-family:Inter,ui-sans-serif,system-ui,sans-serif}.font-mono{font-family:"JetBrains Mono",ui-monospace,monospace}`}</style>
         <header className="sticky top-0 z-10 bg-[#111c16]/95 backdrop-blur border-b border-[#2a4034]">
           <div className="mx-auto max-w-7xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-            <nav className="flex gap-1 overflow-x-auto max-w-full">
+            <nav className="flex flex-wrap gap-1 max-w-full">
               {TABS.map((id) => (
                 <a key={id} href={`#${id}`} onClick={() => setTab(id)} aria-current={tab === id ? "page" : undefined}
                   className={`whitespace-nowrap rounded-lg px-2 sm:px-3 py-1.5 text-sm font-medium ${tab === id ? "bg-[#c5e0cd] text-[#111c16]" : "text-[#8aa596] hover:text-white"} ${focusRing}`}>
